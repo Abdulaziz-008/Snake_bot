@@ -1,0 +1,148 @@
+const TelegramBot = require('node-telegram-bot-api');
+
+// 🔑 Tokenni shu yerga joylashtir (maxfiy saqla!)
+const token = '8507813090:AAEswYcX6jEq92DkJpTigpji0-38kPE7Q1k';
+const bot = new TelegramBot(token, { polling: true });
+
+const games = {};
+
+bot.onText(/\/start/, (msg) => {
+  const chatId = msg.chat.id;
+  startGame(chatId, msg.from.first_name);
+});
+
+bot.on('callback_query', (query) => {
+  const chatId = query.message.chat.id;
+  const dir = query.data;
+  changeDirection(chatId, dir);
+});
+
+// === O'yinni boshlash ===
+function startGame(chatId, player) {
+  if (games[chatId]) clearInterval(games[chatId].interval);
+
+  const size = 8;
+  games[chatId] = {
+    snake: [{ x: 2, y: 2 }],
+    food: { x: 5, y: 4 },
+    direction: 'RIGHT',
+    size,
+    score: 0,
+    interval: null,
+    alive: true,
+    messageId: null,
+  };
+
+  bot
+    .sendMessage(
+      chatId,
+      `🐍 Salom, ${player}! Iloncha o'yiniga xush kelibsiz!\nHarakat yo‘nalishini tanlang.`,
+      { reply_markup: getControls() }
+    )
+    .then((sentMsg) => {
+      games[chatId].messageId = sentMsg.message_id;
+      renderGame(chatId);
+
+      // 🔁 Ilonni har 400ms yuritamiz
+      games[chatId].interval = setInterval(() => moveSnake(chatId), 400);
+    });
+}
+
+// === Tugmalar ===
+function getControls() {
+  return {
+    inline_keyboard: [
+      [{ text: '⬆️', callback_data: 'UP' }],
+      [
+        { text: '⬅️', callback_data: 'LEFT' },
+        { text: '➡️', callback_data: 'RIGHT' },
+      ],
+      [{ text: '⬇️', callback_data: 'DOWN' }],
+    ],
+  };
+}
+
+// === O'yin maydonini chizish ===
+function renderGame(chatId) {
+  const game = games[chatId];
+  if (!game) return;
+
+  let grid = '';
+  for (let y = 0; y < game.size; y++) {
+    for (let x = 0; x < game.size; x++) {
+      if (game.snake.some((s) => s.x === x && s.y === y)) grid += '🟩';
+      else if (game.food.x === x && game.food.y === y) grid += '🍎';
+      else grid += '⬜';
+    }
+    grid += '\n';
+  }
+
+  const text = `Score: ${game.score}\n\n${grid}`;
+
+  bot
+    .editMessageText(text, {
+      chat_id: chatId,
+      message_id: game.messageId,
+      reply_markup: getControls(),
+    })
+    .catch((err) => {
+      if (err.response && err.response.statusCode === 400) return;
+      console.error('editMessageText xatosi:', err.message);
+    });
+}
+
+// === Harakat logikasi ===
+function moveSnake(chatId) {
+  const game = games[chatId];
+  if (!game || !game.alive) return;
+
+  let head = { ...game.snake[0] };
+
+  if (game.direction === 'UP') head.y--;
+  if (game.direction === 'DOWN') head.y++;
+  if (game.direction === 'LEFT') head.x--;
+  if (game.direction === 'RIGHT') head.x++;
+
+  // 🧱 devorga urilsa
+  if (head.x < 0 || head.y < 0 || head.x >= game.size || head.y >= game.size) {
+    game.alive = false;
+    clearInterval(game.interval);
+    bot.sendMessage(chatId, `💀 O'yin tugadi!\nSizning natijangiz: ${game.score}`);
+    delete games[chatId];
+    return;
+  }
+
+  // 🍎 ovqat yeyilsa
+  if (head.x === game.food.x && head.y === game.food.y) {
+    game.snake.unshift(head);
+    game.score++;
+    game.food = {
+      x: Math.floor(Math.random() * game.size),
+      y: Math.floor(Math.random() * game.size),
+    };
+  } else {
+    game.snake.pop();
+    game.snake.unshift(head);
+  }
+
+  renderGame(chatId);
+}
+
+// === Yo‘nalishni o‘zgartirish ===
+function changeDirection(chatId, dir) {
+  const game = games[chatId];
+  if (!game) return;
+
+  const opposite = {
+    UP: 'DOWN',
+    DOWN: 'UP',
+    LEFT: 'RIGHT',
+    RIGHT: 'LEFT',
+  };
+
+  if (dir !== opposite[game.direction]) {
+    game.direction = dir;
+    // 🔥 Tugma bosilganda darhol bitta yurish
+    moveSnake(chatId);
+  }
+}
