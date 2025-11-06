@@ -13,16 +13,26 @@ bot.onText(/\/start/, (msg) => {
 
 bot.on('callback_query', (query) => {
   const chatId = query.message.chat.id;
-  const dir = query.data;
-  changeDirection(chatId, dir);
+  const data = query.data;
+
+  if (data === 'RESTART') {
+    restartGame(chatId);
+  } else {
+    changeDirection(chatId, data);
+  }
 });
 
 // === O'yinni boshlash ===
 function startGame(chatId, player) {
-  if (games[chatId]) clearInterval(games[chatId].interval);
+  if (!games[chatId]) {
+    games[chatId] = { scoreHistory: [] };
+  } else if (games[chatId].interval) {
+    clearInterval(games[chatId].interval);
+  }
 
   const size = 8;
   games[chatId] = {
+    ...games[chatId],
     snake: [{ x: 2, y: 2 }],
     food: { x: 5, y: 4 },
     direction: 'RIGHT',
@@ -31,6 +41,7 @@ function startGame(chatId, player) {
     interval: null,
     alive: true,
     messageId: null,
+    speed: 800, // ⬅ Iloncha harakati sekinligi (ms)
   };
 
   bot
@@ -43,8 +54,8 @@ function startGame(chatId, player) {
       games[chatId].messageId = sentMsg.message_id;
       renderGame(chatId);
 
-      // 🔁 Ilonni har 400ms yuritamiz
-      games[chatId].interval = setInterval(() => moveSnake(chatId), 400);
+      // 🔁 Ilonni har `speed` ms yuritamiz
+      games[chatId].interval = setInterval(() => moveSnake(chatId), games[chatId].speed);
     });
 }
 
@@ -59,6 +70,12 @@ function getControls() {
       ],
       [{ text: '⬇️', callback_data: 'DOWN' }],
     ],
+  };
+}
+
+function getGameOverControls() {
+  return {
+    inline_keyboard: [[{ text: '🔄 Restart', callback_data: 'RESTART' }]],
   };
 }
 
@@ -103,12 +120,30 @@ function moveSnake(chatId) {
   if (game.direction === 'LEFT') head.x--;
   if (game.direction === 'RIGHT') head.x++;
 
-  // 🧱 devorga urilsa
-  if (head.x < 0 || head.y < 0 || head.x >= game.size || head.y >= game.size) {
+  // 🧱 devorga urilsa yoki o'ziga tegsa
+  if (
+    head.x < 0 ||
+    head.y < 0 ||
+    head.x >= game.size ||
+    head.y >= game.size ||
+    game.snake.some((s) => s.x === head.x && s.y === head.y)
+  ) {
     game.alive = false;
     clearInterval(game.interval);
-    bot.sendMessage(chatId, `💀 O'yin tugadi!\nSizning natijangiz: ${game.score}`);
-    delete games[chatId];
+    game.scoreHistory.push(game.score);
+
+    const scoresText = game.scoreHistory
+      .map((s, i) => `O'yin ${i + 1}: ${s}`)
+      .join('\n');
+
+    bot.editMessageText(
+      `💀 O'yin tugadi!\nSizning natijangiz: ${game.score}\n\n🏆 Oldingi natijalar:\n${scoresText}`,
+      {
+        chat_id: chatId,
+        message_id: game.messageId,
+        reply_markup: getGameOverControls(),
+      }
+    );
     return;
   }
 
@@ -145,4 +180,22 @@ function changeDirection(chatId, dir) {
     // 🔥 Tugma bosilganda darhol bitta yurish
     moveSnake(chatId);
   }
+}
+
+// === Restart funksiyasi ===
+function restartGame(chatId) {
+  const game = games[chatId];
+  if (!game) return;
+
+  game.snake = [{ x: 2, y: 2 }];
+  game.food = { x: 5, y: 4 };
+  game.direction = 'RIGHT';
+  game.score = 0;
+  game.alive = true;
+
+  renderGame(chatId);
+
+  // 🔁 Ilonni har `speed` ms yuritamiz (sekin)
+  if (game.interval) clearInterval(game.interval);
+  game.interval = setInterval(() => moveSnake(chatId), game.speed);
 }
